@@ -2398,8 +2398,15 @@ function renderWin(g){
 async function postQuote(text){
   const g = G();
   const quote = (text || "").trim().slice(0,140);
-  await saveToHall(Object.assign({}, g, { quote }));
+  // Write the game record first - that's what drives the win screen forward
+  // (hasQuote, the Done button, everyone else's view). The hall-of-fame
+  // archive below is best-effort: on a flaky connection (a beach game over
+  // cellular is the normal case here) that push can sit pending far longer
+  // than the user will wait, and used to block this whole function - leaving
+  // the winner stuck looking at the quote box with nothing ever appearing to
+  // move on. It no longer gates anything; it just saves when it can.
   await update(gameRef(), { quote, stamp: Date.now() });
+  saveToHall(Object.assign({}, g, { quote })).catch(()=>{});
 }
 
 // The result goes in the moment the game ends. It used to ride along with the
