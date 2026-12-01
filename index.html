@@ -1087,7 +1087,7 @@ let lastFaces = "", wasMyTurn = false, escTimer = null, abandonTimer = null;
 let autoSkipTimer = null;
 let zonkTimer = null, zonkShowTimer = null, passedStamp = null, archived = false;
 let zonkAnimFor = null;
-let quoteTimer = null, rollNudgeTimer = null, joiningNext = false;
+let quoteTimer = null, quoteTimerFor = null, quoteDraftTimer = null, rollNudgeTimer = null, joiningNext = false;
 let winFallbackTimer = null, winFallbackFor = null;
 let statsReread = null;                   // the game whose record was re-read
 const COUNTED = "zonk.counted";           // the last game this device counted
@@ -2375,6 +2375,7 @@ function renderWin(g){
   recordResult(g);
 
   const hasQuote = !!(g.quote && g.quote.trim());
+  const draft = (g.quoteDraft || "").trim();
   // No victory line in solo - there's nobody to say it to, and a solo win
   // doesn't go in the hall of fame or the win/played record either.
   const needQuote = iWon && !hasQuote && !soloGame;
@@ -2387,18 +2388,31 @@ function renderWin(g){
   // nobody at the table can tear it down until the line is posted, skipped,
   // or timed out.
   const winnerPending = !!g.winner && !hasQuote && !soloGame;
+  // Everyone else watches it get written, not just the finished line - the
+  // winner's own box shows the real input instead, so this is skipped there.
   $("winQuote").textContent = hasQuote ? '"' + g.quote + '"'
-    : ((iWon || soloGame) ? "" : "Waiting on the victory line...");
+    : (iWon || soloGame) ? ""
+    : draft ? '"' + draft + '"'
+    : "Waiting on the victory line...";
   $("quoteInput").style.display = needQuote ? "" : "none";
   $("quoteNote").style.display = needQuote ? "" : "none";
   $("quoteNote").textContent = needQuote
     ? "Say nothing and the table moves on by itself." : "";
-  clearTimeout(quoteTimer);
-  if(needQuote){
-    // Only the winner holds this, and typing a single character cancels it.
+  // Armed once per game, not every render - re-arming on every redraw (any
+  // presence ping, any stats reread) meant this almost never actually ran,
+  // since each one restarted the 30 seconds from itself rather than from
+  // when the winner last typed. The input listener below still cancels it
+  // the moment a keystroke lands, so it only ever fires when nobody has
+  // typed anything at all in the 30 seconds since the win screen showed up.
+  if(needQuote && quoteTimerFor !== g.started){
+    quoteTimerFor = g.started;
+    clearTimeout(quoteTimer);
     quoteTimer = setTimeout(() => {
       postQuote("").then(backToTable).catch(()=>{});
     }, QUOTE_WAIT_MS);
+  } else if(!needQuote){
+    clearTimeout(quoteTimer);
+    quoteTimerFor = null;
   }
   // Belt and suspenders: the timer above lives only on the winner's own
   // phone, so a dropped connection or a backgrounded tab there would
@@ -2435,7 +2449,7 @@ async function postQuote(text){
   // than the user will wait, and used to block this whole function - leaving
   // the winner stuck looking at the quote box with nothing ever appearing to
   // move on. It no longer gates anything; it just saves when it can.
-  await update(gameRef(), { quote, stamp: Date.now() });
+  await update(gameRef(), { quote, quoteDraft: "", stamp: Date.now() });
   saveToHall(Object.assign({}, g, { quote })).catch(()=>{});
 }
 
@@ -2851,7 +2865,14 @@ $("btnQuitSolo").onclick = () => { if(soloGame) endSolo(); };
 $("btnSkip").onclick = () => skipTurn(TURN_LIMIT_MS);
 $("btnAbandon").onclick = abandonGame;
 $("btnBoot").onclick = bootPlayer;
-$("quoteInput").addEventListener("input", () => clearTimeout(quoteTimer));
+$("quoteInput").addEventListener("input", () => {
+  clearTimeout(quoteTimer);
+  clearTimeout(quoteDraftTimer);
+  const val = $("quoteInput").value.slice(0,140);
+  quoteDraftTimer = setTimeout(() => {
+    update(gameRef(), { quoteDraft: val }).catch(()=>{});
+  }, 250);
+});
 $("btnQuote").onclick = () => { clearTimeout(quoteTimer); postQuote($("quoteInput").value); };
 $("btnSkipQuote").onclick = () => { clearTimeout(quoteTimer); postQuote("").then(backToTable); };
 $("btnDone").onclick = backToTable;
