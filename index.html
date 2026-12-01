@@ -1088,6 +1088,7 @@ let autoSkipTimer = null;
 let zonkTimer = null, zonkShowTimer = null, passedStamp = null, archived = false;
 let zonkAnimFor = null;
 let quoteTimer = null, rollNudgeTimer = null, joiningNext = false;
+let winFallbackTimer = null, winFallbackFor = null;
 let statsReread = null;                   // the game whose record was re-read
 const COUNTED = "zonk.counted";           // the last game this device counted
 // Newcomers this player has already said no to, so they are asked once each.
@@ -2377,6 +2378,15 @@ function renderWin(g){
   // No victory line in solo - there's nobody to say it to, and a solo win
   // doesn't go in the hall of fame or the win/played record either.
   const needQuote = iWon && !hasQuote && !soloGame;
+  // Whether anyone - not just the winner - is still owed a finished quote
+  // step. Done used to hide only for the winner, so every other phone's
+  // "Back to the table" was live the instant the game ended - a tap there
+  // removes the shared game outright, and racing that against the winner
+  // still typing (or about to post) is exactly what left a quote sitting on
+  // an orphaned record that only turned up once the next game ended. Now
+  // nobody at the table can tear it down until the line is posted, skipped,
+  // or timed out.
+  const winnerPending = !!g.winner && !hasQuote && !soloGame;
   $("winQuote").textContent = hasQuote ? '"' + g.quote + '"'
     : ((iWon || soloGame) ? "" : "Waiting on the victory line...");
   $("quoteInput").style.display = needQuote ? "" : "none";
@@ -2390,9 +2400,29 @@ function renderWin(g){
       postQuote("").then(backToTable).catch(()=>{});
     }, QUOTE_WAIT_MS);
   }
+  // Belt and suspenders: the timer above lives only on the winner's own
+  // phone, so a dropped connection or a backgrounded tab there would
+  // otherwise leave the whole table stuck on this screen forever, since
+  // nobody else's Done button works while winnerPending is true. Armed once
+  // per game (not re-armed every render, the way the timer above is) and
+  // well past that one's deadline, so it only ever fires if the winner's own
+  // phone really never got there.
+  if(winnerPending && winFallbackFor !== g.started){
+    winFallbackFor = g.started;
+    clearTimeout(winFallbackTimer);
+    winFallbackTimer = setTimeout(() => {
+      const cur = G();
+      if(cur && cur.started === g.started && !(cur.quote || "").trim()){
+        postQuote("").then(backToTable).catch(()=>{});
+      }
+    }, QUOTE_WAIT_MS + 20000);
+  } else if(!winnerPending){
+    clearTimeout(winFallbackTimer);
+    winFallbackFor = null;
+  }
   $("btnQuote").style.display = needQuote ? "" : "none";
   $("btnSkipQuote").style.display = needQuote ? "" : "none";
-  $("btnDone").style.display = needQuote ? "none" : "";
+  $("btnDone").style.display = winnerPending ? "none" : "";
 }
 
 async function postQuote(text){
